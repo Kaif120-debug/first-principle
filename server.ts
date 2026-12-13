@@ -3,8 +3,60 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { researchDb } from './server/db.ts';
-import { runLiveResearchPipeline } from './server/researchWorkflow.ts';
-import type { EngineHealthStatus } from './server/types.ts';
+import {
+  type ResearchStage,
+  runLiveResearchPipeline,
+} from './server/researchWorkflow.ts';
+import type { EngineHealthStatus, LiveResearchAnswer } from './server/types.ts';
+
+interface ResearchJobRecord {
+  jobId: string;
+  question: string;
+  normalizedQuestion: string;
+  status: 'running' | 'completed' | 'failed';
+  stage: ResearchStage;
+  createdAt: number;
+  updatedAt: number;
+  result?: LiveResearchAnswer;
+  error?: string;
+}
+
+const researchJobs = new Map<string, ResearchJobRecord>();
+
+function cleanupExpiredJobs(): void {
+  const cutoff = Date.now() - 15 * 60 * 1000;
+  for (const [id, job] of researchJobs.entries()) {
+    if (job.status !== 'running' && job.updatedAt < cutoff) {
+      researchJobs.delete(id);
+    }
+  }
+}
+
+function formatResearchError(err: unknown): { status: number; error: string } {
+  const rawMessage =
+    err instanceof Error ? err.message : 'Unexpected research engine error.';
+  if (
+    rawMessage.includes('PERMISSION_DENIED') ||
+    rawMessage.includes('API_KEY_INVALID')
+  ) {
+    return {
+      status: 403,
+      error:
+        'GEMINI_API_KEY was rejected by the provider. Verify the secret in Settings > Secrets.',
+    };
+  }
+  if (
+    rawMessage.includes('RESOURCE_EXHAUSTED') ||
+    rawMessage.includes('429')
+  ) {
+    return {
+      status: 429,
+      error:
+        'Gemini API rate limit or quota was temporarily reached. Please retry shortly.',
+    };
+  }
+  return { status: 500, error: rawMessage };
+}
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -97,6 +149,124 @@ app.get('/api/health', (_req, res) => {
   res.json(buildHealthStatus());
 });
 
+app.post('/api/research/jobs', async (req, res) => {
+  try {
+    cleanupExpiredJobs();
+    const rawQuestion = req.body?.question;
+    const forceRefresh = Boolean(req.body?.forceRefresh);
+
+    if (typeof rawQuestion !== 'string') {
+      res.status(400).json({ error: 'A valid question string is required.' });
+      return;
+    }
+
+    const question = rawQuestion.trim();
+    if (question.length < 3 || question.length > 400) {
+      res.status(400).json({
+        error: 'Questions must be between 3 and 400 characters.',
+      });
+      return;
+    }
+
+    if (!process.env.GEMINI_API_KEY?.trim()) {
+      res.status(503).json({
+        error:
+          'GEMINI_API_KEY is not configured in Settings > Secrets. Live research cannot run without it.',
+      });
+      return;
+    }
+
+    if (!forceRefresh) {
+      const cached = researchDb.findResearchedByQuestion(question);
+      if (cached) {
+        const cachedJobId = `job-cached-${Date.now()}`;
+        res.status(200).json({
+          jobId: cachedJobId,
+          status: 'completed',
+          stage: 'completed',
+          result: cached,
+        });
+        return;
+      }
+
+      const normalized = question.toLowerCase();
+      for (const existing of researchJobs.values()) {
+        if (
+          existing.normalizedQuestion === normalized &&
+          existing.status === 'running'
+        ) {
+          res.status(202).json({
+            jobId: existing.jobId,
+            status: existing.status,
+            stage: existing.stage,
+          });
+          return;
+        }
+      }
+    }
+
+    const jobId = `job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const record: ResearchJobRecord = {
+      jobId,
+      question,
+      normalizedQuestion: question.toLowerCase(),
+      status: 'running',
+      stage: 'planning',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    researchJobs.set(jobId, record);
+
+    void runLiveResearchPipeline(question, {
+      forceRefresh,
+      onStageChange: (stage) => {
+        record.stage = stage;
+        record.updatedAt = Date.now();
+      },
+    })
+      .then((result) => {
+        record.status = 'completed';
+        record.stage = 'completed';
+        record.result = result;
+        record.updatedAt = Date.now();
+      })
+      .catch((err) => {
+        const formatted = formatResearchError(err);
+        record.status = 'failed';
+        record.error = formatted.error;
+        record.updatedAt = Date.now();
+      });
+
+    res.status(202).json({
+      jobId: record.jobId,
+      status: record.status,
+      stage: record.stage,
+    });
+  } catch (err) {
+    const formatted = formatResearchError(err);
+    res.status(formatted.status).json({ error: formatted.error });
+  }
+});
+
+app.get('/api/research/jobs/:jobId', (req, res) => {
+  const jobId = String(req.params.jobId || '').trim();
+  const job = researchJobs.get(jobId);
+  if (!job) {
+    res.status(404).json({
+      error: 'Research job was not found or expired. Please retry your search.',
+    });
+    return;
+  }
+
+  res.json({
+    jobId: job.jobId,
+    status: job.status,
+    stage: job.stage,
+    result: job.status === 'completed' ? job.result : undefined,
+    error: job.status === 'failed' ? job.error : undefined,
+  });
+});
+
 app.post('/api/research', async (req, res) => {
   try {
     const rawQuestion = req.body?.question;
@@ -126,29 +296,8 @@ app.post('/api/research', async (req, res) => {
     const result = await runLiveResearchPipeline(question, { forceRefresh });
     res.json(result);
   } catch (err) {
-    const rawMessage =
-      err instanceof Error ? err.message : 'Unexpected research engine error.';
-    if (
-      rawMessage.includes('PERMISSION_DENIED') ||
-      rawMessage.includes('API_KEY_INVALID')
-    ) {
-      res.status(403).json({
-        error:
-          'GEMINI_API_KEY was rejected by the provider. Verify the secret in Settings > Secrets.',
-      });
-      return;
-    }
-    if (
-      rawMessage.includes('RESOURCE_EXHAUSTED') ||
-      rawMessage.includes('429')
-    ) {
-      res.status(429).json({
-        error:
-          'Gemini API rate limit or quota was temporarily reached. Please retry shortly.',
-      });
-      return;
-    }
-    res.status(500).json({ error: rawMessage });
+    const formatted = formatResearchError(err);
+    res.status(formatted.status).json({ error: formatted.error });
   }
 });
 

@@ -14,6 +14,30 @@ import type {
   SourceReference,
 } from './types.ts';
 
+export type ResearchStage =
+  | 'planning'
+  | 'searching_sources'
+  | 'synthesizing'
+  | 'verifying_citations'
+  | 'completed';
+
+function safeParseModelJson<T>(rawText: string | undefined, label: string): T {
+  const cleaned = (rawText ?? '')
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  if (!cleaned) {
+    throw new Error(`Research synthesis (${label}) returned an empty response.`);
+  }
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    throw new Error(`Research synthesis (${label}) returned unreadable structured output.`);
+  }
+}
+
 function createGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -166,7 +190,7 @@ Rules:
     },
   });
 
-  const parsed = JSON.parse((response.text ?? '{}').trim()) as ResearchPlanFromAI;
+  const parsed = safeParseModelJson<ResearchPlanFromAI>(response.text, 'question analysis');
   const safeDisciplines = (parsed.relevantDisciplines ?? [])
     .filter((d) => VALID_FIELD_IDS.has(d.fieldId))
     .slice(0, 6);
@@ -289,7 +313,7 @@ STRICT EDITORIAL & CITATION RULES:
 6. In "finalConclusion", provide ONE clear, defensible conclusion ("summary"), integrated reasoning ("synthesisReasoning"), and explicit "certaintyBoundary" explaining what remains uncertain or if retrieved evidence was limited.
 7. Plain, intellectually rigorous prose—never generic motivational filler or flattery.`,
     config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+      thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -394,7 +418,7 @@ STRICT EDITORIAL & CITATION RULES:
     },
   });
 
-  return JSON.parse((response.text ?? '{}').trim()) as SynthesizedPayload;
+  return safeParseModelJson<SynthesizedPayload>(response.text, 'evidence synthesis');
 }
 
 async function verifyUrlReachable(url: string): Promise<boolean> {
@@ -494,7 +518,10 @@ async function verifyAndBuildSources(
 
 export async function runLiveResearchPipeline(
   rawQuestion: string,
-  options: { forceRefresh?: boolean } = {}
+  options: {
+    forceRefresh?: boolean;
+    onStageChange?: (stage: ResearchStage) => void;
+  } = {}
 ): Promise<LiveResearchAnswer> {
   const question = rawQuestion.trim();
   if (!question) {
@@ -504,6 +531,7 @@ export async function runLiveResearchPipeline(
   if (!options.forceRefresh) {
     const cached = researchDb.findResearchedByQuestion(question);
     if (cached) {
+      options.onStageChange?.('completed');
       return cached;
     }
   }
@@ -512,15 +540,19 @@ export async function runLiveResearchPipeline(
   const ai = createGeminiClient();
 
   // Steps 1 & 2: Analyse question & classify relevant disciplines
+  options.onStageChange?.('planning');
   const plan = await planQuestionResearch(ai, question);
 
   // Steps 3 & 4: Search connected external sources & retrieve records
+  options.onStageChange?.('searching_sources');
   const { statuses, records } = await executeAllConnectors(ai, question, plan);
 
   // Steps 5, 6, 7 & 9: Assess sources, synthesize agreements/disagreements & conclude
+  options.onStageChange?.('synthesizing');
   const synthesized = await synthesizeEvidence(ai, question, plan, records);
 
   // Step 8: Verify citations strictly against retrieved records & live URLs
+  options.onStageChange?.('verifying_citations');
   const { sources, verifiedCount, unverifiedCount } =
     await verifyAndBuildSources(
       records,
@@ -613,5 +645,6 @@ export async function runLiveResearchPipeline(
     durationMs,
   });
 
+  options.onStageChange?.('completed');
   return answer;
 }

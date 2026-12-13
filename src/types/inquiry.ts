@@ -253,3 +253,18 @@ export interface PendingInvestigationPlan {
   clarifyingQuestions: string[];
   closestCuratedInquiries: InquiryAnswer[];
 }
+
+export type ResearchJobStage =
+  | 'planning'
+  | 'searching_sources'
+  | 'synthesizing'
+  | 'verifying_citations'
+  | 'completed';
+
+export interface ResearchJobStatusResponse {
+  jobId: string;
+  status: 'running' | 'completed' | 'failed';
+  stage: ResearchJobStage;
+  result?: InquiryAnswer;
+  error?: string;
+}

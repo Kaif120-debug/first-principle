@@ -1,39 +1,37 @@
 import { AlertCircle, ArrowLeft, Loader2, RefreshCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ResearchJobStage } from '../types/inquiry';
 
 interface ResearchProgressViewProps {
   question: string;
+  stage?: ResearchJobStage;
   error: string | null;
   onRetry: () => void;
   onBack: () => void;
 }
 
+const STAGE_ORDER: Record<ResearchJobStage, number> = {
+  planning: 0,
+  searching_sources: 1,
+  synthesizing: 2,
+  verifying_citations: 3,
+  completed: 4,
+};
+
 const LIVE_STAGES = [
   'Analysing question and evaluating all 12 core knowledge disciplines',
-  'Querying OpenAlex, Crossref, PubMed, Semantic Scholar, and arXiv',
-  'Searching Stanford Encyclopedia of Philosophy, Project Gutenberg, and primary texts',
-  'Assessing evidence quality, identifying disagreements, and verifying citations',
-  'Synthesizing one reasoned conclusion from retrieved sources',
+  'Searching academic databases, Stanford Encyclopedia of Philosophy, books, religious texts, and archives',
+  'Synthesizing cross-disciplinary findings, agreements, disagreements, and one reasoned conclusion',
+  'Verifying retrieved source links and epistemic evidence weights',
 ];
 
 export function ResearchProgressView({
   question,
+  stage = 'planning',
   error,
   onRetry,
   onBack,
 }: ResearchProgressViewProps) {
-  const [stageIndex, setStageIndex] = useState(0);
-
-  useEffect(() => {
-    if (error) return;
-    setStageIndex(0);
-    const interval = setInterval(() => {
-      setStageIndex((prev) =>
-        prev < LIVE_STAGES.length - 1 ? prev + 1 : prev
-      );
-    }, 2800);
-    return () => clearInterval(interval);
-  }, [question, error]);
+  const stageIndex = STAGE_ORDER[stage] ?? 0;
 
   return (
     <main className="max-w-3xl mx-auto px-5 sm:px-8 py-16 sm:py-24">

@@ -17,6 +17,7 @@ import {
   EngineHealthStatus,
   InquiryAnswer,
   PendingInvestigationPlan,
+  ResearchJobStage,
   SavedQuestionRecord,
 } from './types/inquiry';
 
@@ -63,8 +64,9 @@ export default function App() {
   const [liveResearchState, setLiveResearchState] = useState<{
     active: boolean;
     question: string;
+    stage: ResearchJobStage;
     error: string | null;
-  }>({ active: false, question: '', error: null });
+  }>({ active: false, question: '', stage: 'planning', error: null });
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -126,7 +128,7 @@ export default function App() {
 
   useEffect(() => {
     const handleHashChange = () => {
-      setLiveResearchState({ active: false, question: '', error: null });
+      setLiveResearchState({ active: false, question: '', stage: 'planning', error: null });
       setRouteState(parseHashRoute());
       window.scrollTo({ top: 0, behavior: 'auto' });
     };
@@ -164,12 +166,12 @@ export default function App() {
   }, [routeState, liveResearchState, findInquiryBySlug]);
 
   const handleNavRoute = (route: AppRoute) => {
-    setLiveResearchState({ active: false, question: '', error: null });
+    setLiveResearchState({ active: false, question: '', stage: 'planning', error: null });
     navigateTo({ route });
   };
 
   const handleFocusSearch = () => {
-    setLiveResearchState({ active: false, question: '', error: null });
+    setLiveResearchState({ active: false, question: '', stage: 'planning', error: null });
     if (routeState.route !== 'home') {
       navigateTo({ route: 'home' });
       setTimeout(() => searchInputRef.current?.focus(), 60);
@@ -180,7 +182,7 @@ export default function App() {
   };
 
   const handleSelectInquiry = (slug: string) => {
-    setLiveResearchState({ active: false, question: '', error: null });
+    setLiveResearchState({ active: false, question: '', stage: 'planning', error: null });
     navigateTo({ route: 'answer', slug });
   };
 
@@ -194,17 +196,29 @@ export default function App() {
           (item) => item.question.trim().toLowerCase() === clean.toLowerCase()
         );
         if (cachedLive) {
-          setLiveResearchState({ active: false, question: '', error: null });
+          setLiveResearchState({ active: false, question: '', stage: 'planning', error: null });
           navigateTo({ route: 'answer', slug: cachedLive.slug });
           return;
         }
       }
 
-      setLiveResearchState({ active: true, question: clean, error: null });
+      setLiveResearchState({
+        active: true,
+        question: clean,
+        stage: 'planning',
+        error: null,
+      });
       window.scrollTo({ top: 0, behavior: 'auto' });
 
       try {
-        const result = await ResearchService.runLiveResearch(clean, options);
+        const result = await ResearchService.runLiveResearch(clean, {
+          forceRefresh: options.forceRefresh,
+          onStageChange: (stage) => {
+            setLiveResearchState((prev) =>
+              prev.active && prev.question === clean ? { ...prev, stage } : prev
+            );
+          },
+        });
         setResearchedInquiries((prev) => [
           result,
           ...prev.filter((item) => item.slug !== result.slug),
@@ -212,7 +226,7 @@ export default function App() {
         setEngineHealth((prev) =>
           prev ? { ...prev, geminiConfigured: true, ok: true } : prev
         );
-        setLiveResearchState({ active: false, question: '', error: null });
+        setLiveResearchState({ active: false, question: '', stage: 'planning', error: null });
         navigateTo({ route: 'answer', slug: result.slug });
       } catch (err) {
         const message =
@@ -222,6 +236,7 @@ export default function App() {
         setLiveResearchState({
           active: true,
           question: clean,
+          stage: 'planning',
           error: message,
         });
       }
@@ -335,6 +350,7 @@ export default function App() {
         {liveResearchState.active ? (
           <ResearchProgressView
             question={liveResearchState.question}
+            stage={liveResearchState.stage}
             error={liveResearchState.error}
             onRetry={() =>
               void executeLiveResearch(liveResearchState.question, {
@@ -342,7 +358,12 @@ export default function App() {
               })
             }
             onBack={() =>
-              setLiveResearchState({ active: false, question: '', error: null })
+              setLiveResearchState({
+                active: false,
+                question: '',
+                stage: 'planning',
+                error: null,
+              })
             }
           />
         ) : (

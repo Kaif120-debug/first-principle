@@ -542,7 +542,7 @@ export const ResearchService = {
     try {
       const res = await fetch('/api/health');
       if (!res.ok) return null;
-      return (await res.json()) as import('../types/inquiry').EngineHealthStatus;
+      return await parseJsonSafely<import('../types/inquiry').EngineHealthStatus>(res);
     } catch {
       return null;
     }
@@ -550,9 +550,12 @@ export const ResearchService = {
 
   async runLiveResearch(
     question: string,
-    options: { forceRefresh?: boolean } = {}
+    options: {
+      forceRefresh?: boolean;
+      onStageChange?: (stage: import('../types/inquiry').ResearchJobStage) => void;
+    } = {}
   ): Promise<InquiryAnswer> {
-    const res = await fetch('/api/research', {
+    const startRes = await fetch('/api/research/jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -560,18 +563,66 @@ export const ResearchService = {
         forceRefresh: Boolean(options.forceRefresh),
       }),
     });
-    const data = (await res.json()) as InquiryAnswer & { error?: string };
-    if (!res.ok) {
-      throw new Error(data.error || `Research engine failed (HTTP ${res.status})`);
+
+    const initialJob = await parseJsonSafely<
+      import('../types/inquiry').ResearchJobStatusResponse & { error?: string }
+    >(startRes);
+
+    if (!startRes.ok) {
+      throw new Error(
+        initialJob.error || `Research engine failed (HTTP ${startRes.status})`
+      );
     }
-    return data;
+
+    if (initialJob.stage) {
+      options.onStageChange?.(initialJob.stage);
+    }
+
+    if (initialJob.status === 'completed' && initialJob.result) {
+      return initialJob.result;
+    }
+    if (initialJob.status === 'failed') {
+      throw new Error(initialJob.error || 'Research job failed.');
+    }
+
+    const deadline = Date.now() + 240_000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const pollRes = await fetch(
+        `/api/research/jobs/${encodeURIComponent(initialJob.jobId)}`
+      );
+      const pollData = await parseJsonSafely<
+        import('../types/inquiry').ResearchJobStatusResponse & { error?: string }
+      >(pollRes);
+
+      if (!pollRes.ok) {
+        throw new Error(
+          pollData.error || `Research job status failed (HTTP ${pollRes.status})`
+        );
+      }
+
+      if (pollData.stage) {
+        options.onStageChange?.(pollData.stage);
+      }
+
+      if (pollData.status === 'completed' && pollData.result) {
+        return pollData.result;
+      }
+      if (pollData.status === 'failed') {
+        throw new Error(
+          pollData.error || 'Unable to complete live multi-source research.'
+        );
+      }
+    }
+
+    throw new Error('Live research exceeded the waiting limit. Please retry.');
   },
 
   async fetchResearchedInquiries(): Promise<InquiryAnswer[]> {
     try {
       const res = await fetch('/api/inquiries/researched');
       if (!res.ok) return [];
-      const data = (await res.json()) as { items?: InquiryAnswer[] };
+      const data = await parseJsonSafely<{ items?: InquiryAnswer[] }>(res);
       return Array.isArray(data.items) ? data.items : [];
     } catch {
       return [];
@@ -582,7 +633,7 @@ export const ResearchService = {
     try {
       const res = await fetch(`/api/inquiries/researched/${encodeURIComponent(slug)}`);
       if (!res.ok) return undefined;
-      return (await res.json()) as InquiryAnswer;
+      return await parseJsonSafely<InquiryAnswer>(res);
     } catch {
       return undefined;
     }
@@ -592,7 +643,7 @@ export const ResearchService = {
     try {
       const res = await fetch('/api/saved');
       if (!res.ok) return null;
-      const data = (await res.json()) as { items?: SavedQuestionRecord[] };
+      const data = await parseJsonSafely<{ items?: SavedQuestionRecord[] }>(res);
       return Array.isArray(data.items) ? data.items : null;
     } catch {
       return null;
@@ -613,7 +664,7 @@ export const ResearchService = {
         body: JSON.stringify(record),
       });
       if (!res.ok) return null;
-      const data = (await res.json()) as { items?: SavedQuestionRecord[] };
+      const data = await parseJsonSafely<{ items?: SavedQuestionRecord[] }>(res);
       return Array.isArray(data.items) ? data.items : null;
     } catch {
       return null;
@@ -631,7 +682,7 @@ export const ResearchService = {
         body: JSON.stringify({ personalNote }),
       });
       if (!res.ok) return null;
-      const data = (await res.json()) as { items?: SavedQuestionRecord[] };
+      const data = await parseJsonSafely<{ items?: SavedQuestionRecord[] }>(res);
       return Array.isArray(data.items) ? data.items : null;
     } catch {
       return null;
@@ -644,10 +695,26 @@ export const ResearchService = {
         method: 'DELETE',
       });
       if (!res.ok) return null;
-      const data = (await res.json()) as { items?: SavedQuestionRecord[] };
+      const data = await parseJsonSafely<{ items?: SavedQuestionRecord[] }>(res);
       return Array.isArray(data.items) ? data.items : null;
     } catch {
       return null;
     }
   },
 };
+
+async function parseJsonSafely<T>(res: Response): Promise<T> {
+  const raw = await res.text();
+  if (!raw.trim()) {
+    throw new Error(
+      `The research server returned an empty response (HTTP ${res.status}). Please retry.`
+    );
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new Error(
+      `Unexpected server response format (HTTP ${res.status}). Please retry.`
+    );
+  }
+}
