@@ -48,6 +48,13 @@ export async function executeAllConnectors(
     plan.academicSearchQueries[0] || question;
   const secondaryAcademicQuery =
     plan.academicSearchQueries[1] || primaryAcademicQuery;
+  const bioDiscipline = plan.relevantDisciplines.find(
+    (d) => d.fieldId === 'nature_biology'
+  );
+  const biologyQuery =
+    plan.biologySearchQueries?.[0] ||
+    bioDiscipline?.searchQuery ||
+    primaryAcademicQuery;
   const philQuery =
     plan.philosophySearchQueries[0] || primaryAcademicQuery;
   const histQuery =
@@ -83,7 +90,7 @@ export async function executeAllConnectors(
     searchCrossref(secondaryAcademicQuery),
     searchSemanticScholar(primaryAcademicQuery),
     needBiomedical
-      ? searchPubMed(primaryAcademicQuery)
+      ? searchPubMed(biologyQuery)
       : Promise.resolve({
           status: skippedStatus('PubMed', 'Not required for non-biomedical/non-psychological question'),
           records: [],

@@ -473,12 +473,12 @@ export const ResearchService = {
       };
     });
 
-    // Keep genuinely contributing disciplines (score >= 2), cap at top 6 so we never force all 12
+    // Keep genuinely contributing disciplines (score >= 2), cap at top 8 so we never force all 12
     const relevant = sortInvestigationsByDiscipline(
       evaluated
         .filter((d) => d.score >= 2)
         .sort((a, b) => b.score - a.score)
-        .slice(0, 6)
+        .slice(0, 8)
     );
 
     // Guarantee Philosophy is never excluded when normative/conceptual reasoning applies,

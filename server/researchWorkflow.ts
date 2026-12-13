@@ -105,11 +105,12 @@ Evaluate ALL 12 core disciplines below:
 ${disciplineCatalog}
 
 Rules:
-1. Select ONLY the 2 to 6 disciplines that genuinely contribute substantive evidence or reasoning to this specific question. Do NOT force irrelevant disciplines.
+1. Select ONLY the 2 to 8 disciplines that genuinely contribute substantive evidence or reasoning to this specific question. Do NOT force irrelevant disciplines.
 2. Never exclude "philosophy" when philosophical reasoning (ethics, epistemology, metaphysics, logic, political philosophy, existentialism, philosophy of human nature, philosophy of religion, or aesthetics) is relevant.
-3. Keep Philosophy strictly distinct from Psychology, Religion, or opinion.
-4. For "philosophy", populate "subfields" with only the applicable branches from the 9 listed subfields.
-5. Produce crisp, short keyword search queries (3–6 words each) suited for academic APIs (OpenAlex/Crossref/PubMed/arXiv), philosophy encyclopedias/books (SEP/Gutenberg), historical archives, and religious scriptures if relevant.`,
+3. Never exclude "nature_biology" (Nature and Biology) when evolutionary biology, human nature, instincts, kinship/family, gender, cooperation, morality/altruism, neurobiology, physiology, ecology, or natural systems contribute real evidence—keep it distinct from Psychology and Sociology.
+4. Keep Philosophy strictly distinct from Psychology, Religion, or opinion.
+5. For "philosophy", populate "subfields" with only the applicable branches from the 9 listed subfields.
+6. Produce crisp, short keyword search queries (3–6 words each) suited for academic APIs (OpenAlex/Crossref/PubMed/arXiv), evolutionary/biological literature, philosophy encyclopedias/books (SEP/Gutenberg), historical archives, and religious scriptures if relevant.`,
     config: {
       thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       responseMimeType: 'application/json',
@@ -157,6 +158,10 @@ Rules:
             type: Type.ARRAY,
             items: { type: Type.STRING },
           },
+          biologySearchQueries: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
           philosophySearchQueries: {
             type: Type.ARRAY,
             items: { type: Type.STRING },
@@ -179,6 +184,7 @@ Rules:
           'interpretations',
           'relevantDisciplines',
           'academicSearchQueries',
+          'biologySearchQueries',
           'philosophySearchQueries',
           'historicalSearchQueries',
           'religiousSearchQueries',
@@ -193,7 +199,7 @@ Rules:
   const parsed = safeParseModelJson<ResearchPlanFromAI>(response.text, 'question analysis');
   const safeDisciplines = (parsed.relevantDisciplines ?? [])
     .filter((d) => VALID_FIELD_IDS.has(d.fieldId))
-    .slice(0, 6);
+    .slice(0, 8);
 
   if (safeDisciplines.length === 0) {
     safeDisciplines.push(

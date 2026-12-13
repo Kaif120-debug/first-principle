@@ -76,6 +76,7 @@ export interface ResearchPlanFromAI {
     whyRelevant: string;
   }[];
   academicSearchQueries: string[];
+  biologySearchQueries?: string[];
   philosophySearchQueries: string[];
   historicalSearchQueries: string[];
   religiousSearchQueries: string[];
