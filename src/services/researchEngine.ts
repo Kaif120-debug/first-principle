@@ -706,6 +706,11 @@ export const ResearchService = {
 async function parseJsonSafely<T>(res: Response): Promise<T> {
   const raw = await res.text();
   if (!raw.trim()) {
+    if (res.status === 405) {
+      throw new Error(
+        'This preview URL is serving static files without the live backend server (HTTP 405). Open the Development App URL or republish the app so server API routes are active.'
+      );
+    }
     throw new Error(
       `The research server returned an empty response (HTTP ${res.status}). Please retry.`
     );
@@ -713,6 +718,11 @@ async function parseJsonSafely<T>(res: Response): Promise<T> {
   try {
     return JSON.parse(raw) as T;
   } catch {
+    if (res.status === 405) {
+      throw new Error(
+        'This preview URL is serving static files without the live backend server (HTTP 405). Open the Development App URL or republish the app so server API routes are active.'
+      );
+    }
     throw new Error(
       `Unexpected server response format (HTTP ${res.status}). Please retry.`
     );

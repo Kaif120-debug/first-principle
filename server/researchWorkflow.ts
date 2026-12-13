@@ -38,6 +38,15 @@ function safeParseModelJson<T>(rawText: string | undefined, label: string): T {
   }
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRateLimitError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
+}
+
 function createGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -87,6 +96,78 @@ const VALID_CATEGORIES = [
   'Economics & Life',
 ] as const;
 
+function buildFallbackPlan(question: string): ResearchPlanFromAI {
+  const cleanKeywords = question
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !['the', 'and', 'what', 'why', 'how', 'does', 'are', 'for', 'with'].includes(w))
+    .slice(0, 6)
+    .join(' ') || question;
+
+  return {
+    category: 'Human Nature & Mind',
+    coreMeaning: `Investigates the conceptual, empirical, biological, historical, and social foundations behind "${question}".`,
+    interpretations: [
+      {
+        title: 'Conceptual & Normative Meaning',
+        explanation: 'Clarifies definitions, ethical implications, and core philosophical frameworks.',
+      },
+      {
+        title: 'Empirical & Behavioral Reality',
+        explanation: 'Examines measurable scientific, biological, and psychological evidence.',
+      },
+    ],
+    relevantDisciplines: [
+      {
+        fieldId: 'philosophy',
+        fieldLabel: 'Philosophy',
+        subfields: ['Epistemology', 'Ethics and morality', 'Philosophy of human nature'],
+        searchQuery: cleanKeywords,
+        whyRelevant: 'Clarifies underlying concepts, ethical reasoning, and epistemic criteria.',
+      },
+      {
+        fieldId: 'history',
+        fieldLabel: 'History',
+        searchQuery: cleanKeywords,
+        whyRelevant: 'Traces how institutions and ideas evolved across historical contexts.',
+      },
+      {
+        fieldId: 'nature_biology',
+        fieldLabel: 'Nature and Biology',
+        searchQuery: `${cleanKeywords} evolution biology`,
+        whyRelevant: 'Examines evolutionary, biological, and neurobiological foundations.',
+      },
+      {
+        fieldId: 'psychology',
+        fieldLabel: 'Psychology',
+        searchQuery: cleanKeywords,
+        whyRelevant: 'Assesses cognitive, emotional, and behavioral evidence.',
+      },
+      {
+        fieldId: 'society_politics',
+        fieldLabel: 'Society and Politics',
+        searchQuery: cleanKeywords,
+        whyRelevant: 'Examines civic institutions, social structures, and collective governance.',
+      },
+      {
+        fieldId: 'anthropology',
+        fieldLabel: 'Anthropology',
+        searchQuery: cleanKeywords,
+        whyRelevant: 'Compares cultural practices and cross-societal human patterns.',
+      },
+    ],
+    academicSearchQueries: [cleanKeywords, question],
+    biologySearchQueries: [`${cleanKeywords} evolution biology`],
+    philosophySearchQueries: [cleanKeywords],
+    historicalSearchQueries: [cleanKeywords],
+    religiousSearchQueries: [cleanKeywords],
+    includeBiomedical: true,
+    includePhysicsMath: false,
+    includeGovernmentLaw: true,
+  };
+}
+
 async function planQuestionResearch(
   ai: GoogleGenAI,
   question: string
@@ -97,9 +178,7 @@ async function planQuestionResearch(
       : `- ${d.id} (${d.label}): ${d.summary}`
   ).join('\n');
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: `Analyze this user question for FIRST PRINCIPLES: "${question}"
+  const prompt = `Analyze this user question for FIRST PRINCIPLES: "${question}"
 
 Evaluate ALL 12 core disciplines below:
 ${disciplineCatalog}
@@ -110,93 +189,123 @@ Rules:
 3. Never exclude "nature_biology" (Nature and Biology) when evolutionary biology, human nature, instincts, kinship/family, gender, cooperation, morality/altruism, neurobiology, physiology, ecology, or natural systems contribute real evidence—keep it distinct from Psychology and Sociology.
 4. Keep Philosophy strictly distinct from Psychology, Religion, or opinion.
 5. For "philosophy", populate "subfields" with only the applicable branches from the 9 listed subfields.
-6. Produce crisp, short keyword search queries (3–6 words each) suited for academic APIs (OpenAlex/Crossref/PubMed/arXiv), evolutionary/biological literature, philosophy encyclopedias/books (SEP/Gutenberg), historical archives, and religious scriptures if relevant.`,
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          category: {
-            type: Type.STRING,
-            description:
-              'One of: Relationships & Family, Human Nature & Mind, Society, Law & Politics, Religion & Meaning, Economics & Life',
-          },
-          coreMeaning: {
-            type: Type.STRING,
-            description: 'Clear explanation of what the question is fundamentally asking.',
-          },
-          interpretations: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                title: { type: Type.STRING },
-                explanation: { type: Type.STRING },
-              },
-              required: ['title', 'explanation'],
-            },
-          },
-          relevantDisciplines: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                fieldId: { type: Type.STRING },
-                fieldLabel: { type: Type.STRING },
-                subfields: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                },
-                searchQuery: { type: Type.STRING },
-                whyRelevant: { type: Type.STRING },
-              },
-              required: ['fieldId', 'fieldLabel', 'searchQuery', 'whyRelevant'],
-            },
-          },
-          academicSearchQueries: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          biologySearchQueries: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          philosophySearchQueries: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          historicalSearchQueries: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          religiousSearchQueries: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          includeBiomedical: { type: Type.BOOLEAN },
-          includePhysicsMath: { type: Type.BOOLEAN },
-          includeGovernmentLaw: { type: Type.BOOLEAN },
-        },
-        required: [
-          'category',
-          'coreMeaning',
-          'interpretations',
-          'relevantDisciplines',
-          'academicSearchQueries',
-          'biologySearchQueries',
-          'philosophySearchQueries',
-          'historicalSearchQueries',
-          'religiousSearchQueries',
-          'includeBiomedical',
-          'includePhysicsMath',
-          'includeGovernmentLaw',
-        ],
-      },
-    },
-  });
+6. Produce crisp, short keyword search queries (3–6 words each) suited for academic APIs (OpenAlex/Crossref/PubMed/arXiv), evolutionary/biological literature, philosophy encyclopedias/books (SEP/Gutenberg), historical archives, and religious scriptures if relevant.`;
 
-  const parsed = safeParseModelJson<ResearchPlanFromAI>(response.text, 'question analysis');
+  const planSchema = {
+    type: Type.OBJECT,
+    properties: {
+      category: {
+        type: Type.STRING,
+        description:
+          'One of: Relationships & Family, Human Nature & Mind, Society, Law & Politics, Religion & Meaning, Economics & Life',
+      },
+      coreMeaning: {
+        type: Type.STRING,
+        description: 'Clear explanation of what the question is fundamentally asking.',
+      },
+      interpretations: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            explanation: { type: Type.STRING },
+          },
+          required: ['title', 'explanation'],
+        },
+      },
+      relevantDisciplines: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            fieldId: { type: Type.STRING },
+            fieldLabel: { type: Type.STRING },
+            subfields: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            searchQuery: { type: Type.STRING },
+            whyRelevant: { type: Type.STRING },
+          },
+          required: ['fieldId', 'fieldLabel', 'searchQuery', 'whyRelevant'],
+        },
+      },
+      academicSearchQueries: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+      },
+      biologySearchQueries: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+      },
+      philosophySearchQueries: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+      },
+      historicalSearchQueries: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+      },
+      religiousSearchQueries: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+      },
+      includeBiomedical: { type: Type.BOOLEAN },
+      includePhysicsMath: { type: Type.BOOLEAN },
+      includeGovernmentLaw: { type: Type.BOOLEAN },
+    },
+    required: [
+      'category',
+      'coreMeaning',
+      'interpretations',
+      'relevantDisciplines',
+      'academicSearchQueries',
+      'biologySearchQueries',
+      'philosophySearchQueries',
+      'historicalSearchQueries',
+      'religiousSearchQueries',
+      'includeBiomedical',
+      'includePhysicsMath',
+      'includeGovernmentLaw',
+    ],
+  };
+
+  let rawResponseText: string | undefined;
+  const planAttempts: { model: string; useThinking: boolean; waitMsBefore: number }[] = [
+    { model: 'gemini-3.5-flash-lite', useThinking: false, waitMsBefore: 0 },
+    { model: 'gemini-4-hydrogen', useThinking: true, waitMsBefore: 800 },
+    { model: 'gemini-3.5-flash-lite', useThinking: false, waitMsBefore: 2200 },
+  ];
+
+  for (const attempt of planAttempts) {
+    if (attempt.waitMsBefore > 0) await sleep(attempt.waitMsBefore);
+    try {
+      const response = await ai.models.generateContent({
+        model: attempt.model,
+        contents: prompt,
+        config: {
+          ...(attempt.useThinking
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
+          responseMimeType: 'application/json',
+          responseSchema: planSchema,
+        },
+      });
+      rawResponseText = response.text;
+      break;
+    } catch (err) {
+      if (!isRateLimitError(err)) {
+        throw err;
+      }
+    }
+  }
+
+  if (!rawResponseText) {
+    return buildFallbackPlan(question);
+  }
+
+  const parsed = safeParseModelJson<ResearchPlanFromAI>(rawResponseText, 'question analysis');
   const safeDisciplines = (parsed.relevantDisciplines ?? [])
     .filter((d) => VALID_FIELD_IDS.has(d.fieldId))
     .slice(0, 8);
@@ -273,7 +382,7 @@ async function synthesizeEvidence(
   question: string,
   plan: ResearchPlanFromAI,
   records: RetrievedRecord[]
-): Promise<SynthesizedPayload> {
+): Promise<{ payload: SynthesizedPayload; modelUsed: string }> {
   const evidenceBlock =
     records.length > 0
       ? records
@@ -298,9 +407,7 @@ Excerpt/Abstract: ${r.snippet}`
     )
     .join('\n');
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: `You are the chief research editor of FIRST PRINCIPLES ("Understand before you believe").
+  const synthesisPrompt = `You are the chief research editor of FIRST PRINCIPLES ("Understand before you believe").
 
 QUESTION: "${question}"
 
@@ -317,114 +424,149 @@ STRICT EDITORIAL & CITATION RULES:
 4. For each discipline provide: coreTakeaway (1 sentence), findings (what the evidence/field tells us), evidenceAndReasoning (assessing source quality, agreements, and disagreements), keyThinkersAndWorks (referencing real retrieved sources where applicable), and limitationsAndDisagreements.
 5. In "evidenceBreakdown", strictly separate: established_facts, strongly_supported, interpretations_philosophy, religious_beliefs, and unresolved_questions. Never present an assumption or belief as a scientific fact.
 6. In "finalConclusion", provide ONE clear, defensible conclusion ("summary"), integrated reasoning ("synthesisReasoning"), and explicit "certaintyBoundary" explaining what remains uncertain or if retrieved evidence was limited.
-7. Plain, intellectually rigorous prose—never generic motivational filler or flattery.`,
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
-      responseMimeType: 'application/json',
-      responseSchema: {
+7. Plain, intellectually rigorous prose—never generic motivational filler or flattery.`;
+
+  const synthesisSchema = {
+    type: Type.OBJECT,
+    properties: {
+      directAnswer: { type: Type.STRING },
+      understandingTheQuestion: {
         type: Type.OBJECT,
         properties: {
-          directAnswer: { type: Type.STRING },
-          understandingTheQuestion: {
-            type: Type.OBJECT,
-            properties: {
-              coreMeaning: { type: Type.STRING },
-              interpretations: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    title: { type: Type.STRING },
-                    explanation: { type: Type.STRING },
-                  },
-                  required: ['title', 'explanation'],
-                },
-              },
-            },
-            required: ['coreMeaning', 'interpretations'],
-          },
-          fieldInvestigations: {
+          coreMeaning: { type: Type.STRING },
+          interpretations: {
             type: Type.ARRAY,
             items: {
               type: Type.OBJECT,
               properties: {
-                fieldId: { type: Type.STRING },
-                subfields: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                },
-                coreTakeaway: { type: Type.STRING },
-                findings: { type: Type.STRING },
-                evidenceAndReasoning: { type: Type.STRING },
-                keyThinkersAndWorks: { type: Type.STRING },
-                limitationsAndDisagreements: { type: Type.STRING },
+                title: { type: Type.STRING },
+                explanation: { type: Type.STRING },
               },
-              required: [
-                'fieldId',
-                'coreTakeaway',
-                'findings',
-                'evidenceAndReasoning',
-                'keyThinkersAndWorks',
-                'limitationsAndDisagreements',
-              ],
-            },
-          },
-          evidenceBreakdown: {
-            type: Type.OBJECT,
-            properties: {
-              established_facts: { type: Type.ARRAY, items: { type: Type.STRING } },
-              strongly_supported: { type: Type.ARRAY, items: { type: Type.STRING } },
-              interpretations_philosophy: { type: Type.ARRAY, items: { type: Type.STRING } },
-              religious_beliefs: { type: Type.ARRAY, items: { type: Type.STRING } },
-              unresolved_questions: { type: Type.ARRAY, items: { type: Type.STRING } },
-            },
-            required: [
-              'established_facts',
-              'strongly_supported',
-              'interpretations_philosophy',
-              'religious_beliefs',
-              'unresolved_questions',
-            ],
-          },
-          finalConclusion: {
-            type: Type.OBJECT,
-            properties: {
-              summary: { type: Type.STRING },
-              synthesisReasoning: { type: Type.STRING },
-              certaintyBoundary: { type: Type.STRING },
-            },
-            required: ['summary', 'synthesisReasoning', 'certaintyBoundary'],
-          },
-          citedEvidenceIds: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          citationPassages: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                evidenceId: { type: Type.STRING },
-                relevantSectionOrNote: { type: Type.STRING },
-              },
-              required: ['evidenceId', 'relevantSectionOrNote'],
+              required: ['title', 'explanation'],
             },
           },
         },
+        required: ['coreMeaning', 'interpretations'],
+      },
+      fieldInvestigations: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            fieldId: { type: Type.STRING },
+            subfields: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            coreTakeaway: { type: Type.STRING },
+            findings: { type: Type.STRING },
+            evidenceAndReasoning: { type: Type.STRING },
+            keyThinkersAndWorks: { type: Type.STRING },
+            limitationsAndDisagreements: { type: Type.STRING },
+          },
+          required: [
+            'fieldId',
+            'coreTakeaway',
+            'findings',
+            'evidenceAndReasoning',
+            'keyThinkersAndWorks',
+            'limitationsAndDisagreements',
+          ],
+        },
+      },
+      evidenceBreakdown: {
+        type: Type.OBJECT,
+        properties: {
+          established_facts: { type: Type.ARRAY, items: { type: Type.STRING } },
+          strongly_supported: { type: Type.ARRAY, items: { type: Type.STRING } },
+          interpretations_philosophy: { type: Type.ARRAY, items: { type: Type.STRING } },
+          religious_beliefs: { type: Type.ARRAY, items: { type: Type.STRING } },
+          unresolved_questions: { type: Type.ARRAY, items: { type: Type.STRING } },
+        },
         required: [
-          'directAnswer',
-          'understandingTheQuestion',
-          'fieldInvestigations',
-          'evidenceBreakdown',
-          'finalConclusion',
-          'citedEvidenceIds',
-          'citationPassages',
+          'established_facts',
+          'strongly_supported',
+          'interpretations_philosophy',
+          'religious_beliefs',
+          'unresolved_questions',
         ],
       },
+      finalConclusion: {
+        type: Type.OBJECT,
+        properties: {
+          summary: { type: Type.STRING },
+          synthesisReasoning: { type: Type.STRING },
+          certaintyBoundary: { type: Type.STRING },
+        },
+        required: ['summary', 'synthesisReasoning', 'certaintyBoundary'],
+      },
+      citedEvidenceIds: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+      },
+      citationPassages: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            evidenceId: { type: Type.STRING },
+            relevantSectionOrNote: { type: Type.STRING },
+          },
+          required: ['evidenceId', 'relevantSectionOrNote'],
+        },
+      },
     },
-  });
+    required: [
+      'directAnswer',
+      'understandingTheQuestion',
+      'fieldInvestigations',
+      'evidenceBreakdown',
+      'finalConclusion',
+      'citedEvidenceIds',
+      'citationPassages',
+    ],
+  };
 
-  return safeParseModelJson<SynthesizedPayload>(response.text, 'evidence synthesis');
+  const attempts: { model: string; useThinking: boolean; waitMsBefore: number }[] = [
+    { model: 'gemini-4-hydrogen', useThinking: true, waitMsBefore: 0 },
+    { model: 'gemini-4-hydrogen', useThinking: true, waitMsBefore: 2500 },
+    { model: 'gemini-3.5-flash-lite', useThinking: false, waitMsBefore: 1000 },
+    { model: 'gemini-3.5-flash-lite', useThinking: false, waitMsBefore: 3500 },
+  ];
+
+  let lastRateLimitErr: unknown;
+  for (const attempt of attempts) {
+    if (attempt.waitMsBefore > 0) await sleep(attempt.waitMsBefore);
+    try {
+      const response = await ai.models.generateContent({
+        model: attempt.model,
+        contents: synthesisPrompt,
+        config: {
+          ...(attempt.useThinking
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } }
+            : {}),
+          responseMimeType: 'application/json',
+          responseSchema: synthesisSchema,
+        },
+      });
+      return {
+        payload: safeParseModelJson<SynthesizedPayload>(
+          response.text,
+          'evidence synthesis'
+        ),
+        modelUsed: attempt.model,
+      };
+    } catch (err) {
+      if (!isRateLimitError(err)) {
+        throw err;
+      }
+      lastRateLimitErr = err;
+    }
+  }
+
+  throw lastRateLimitErr instanceof Error
+    ? lastRateLimitErr
+    : new Error('RESOURCE_EXHAUSTED');
 }
 
 async function verifyUrlReachable(url: string): Promise<boolean> {
@@ -555,7 +697,12 @@ export async function runLiveResearchPipeline(
 
   // Steps 5, 6, 7 & 9: Assess sources, synthesize agreements/disagreements & conclude
   options.onStageChange?.('synthesizing');
-  const synthesized = await synthesizeEvidence(ai, question, plan, records);
+  const { payload: synthesized, modelUsed } = await synthesizeEvidence(
+    ai,
+    question,
+    plan,
+    records
+  );
 
   // Step 8: Verify citations strictly against retrieved records & live URLs
   options.onStageChange?.('verifying_citations');
@@ -632,7 +779,7 @@ export async function runLiveResearchPipeline(
     researchMeta: {
       isLiveResearch: true,
       generatedAt: new Date().toISOString(),
-      modelUsed: 'gemini-4-hydrogen',
+      modelUsed,
       durationMs,
       connectorStatuses: statuses,
       retrievedRecordCount: records.length,
