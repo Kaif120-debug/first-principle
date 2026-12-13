@@ -1,10 +1,11 @@
 import { AppRoute } from './Navbar';
 
 interface FooterProps {
+  engineConnected?: boolean;
   onNavigate: (route: AppRoute) => void;
 }
 
-export function Footer({ onNavigate }: FooterProps) {
+export function Footer({ engineConnected = false, onNavigate }: FooterProps) {
   return (
     <footer className="border-t border-stone-200 bg-[#F7F4EE] mt-20">
       <div className="max-w-6xl mx-auto px-5 sm:px-8 py-12">
@@ -67,7 +68,9 @@ export function Footer({ onNavigate }: FooterProps) {
               Editorial Notice
             </p>
             <p className="text-xs text-stone-600 leading-relaxed">
-              This initial edition presents curated sample investigations and primary source citations. Live AI synthesis and automated document verification pipelines are architected for upcoming integration.
+              {engineConnected
+                ? 'Live multi-source synthesis is active alongside our curated reference archive. Citations are drawn strictly from retrieved academic, philosophical, primary religious, historical, and verified web records.'
+                : 'This edition presents curated monographs alongside discipline classification. Configure GEMINI_API_KEY on the server to enable live multi-source research.'}
             </p>
           </div>
         </div>

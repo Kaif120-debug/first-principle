@@ -537,4 +537,117 @@ export const ResearchService = {
       closestCuratedInquiries,
     };
   },
+
+  async fetchEngineHealth(): Promise<import('../types/inquiry').EngineHealthStatus | null> {
+    try {
+      const res = await fetch('/api/health');
+      if (!res.ok) return null;
+      return (await res.json()) as import('../types/inquiry').EngineHealthStatus;
+    } catch {
+      return null;
+    }
+  },
+
+  async runLiveResearch(
+    question: string,
+    options: { forceRefresh?: boolean } = {}
+  ): Promise<InquiryAnswer> {
+    const res = await fetch('/api/research', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question,
+        forceRefresh: Boolean(options.forceRefresh),
+      }),
+    });
+    const data = (await res.json()) as InquiryAnswer & { error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || `Research engine failed (HTTP ${res.status})`);
+    }
+    return data;
+  },
+
+  async fetchResearchedInquiries(): Promise<InquiryAnswer[]> {
+    try {
+      const res = await fetch('/api/inquiries/researched');
+      if (!res.ok) return [];
+      const data = (await res.json()) as { items?: InquiryAnswer[] };
+      return Array.isArray(data.items) ? data.items : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async fetchResearchedBySlug(slug: string): Promise<InquiryAnswer | undefined> {
+    try {
+      const res = await fetch(`/api/inquiries/researched/${encodeURIComponent(slug)}`);
+      if (!res.ok) return undefined;
+      return (await res.json()) as InquiryAnswer;
+    } catch {
+      return undefined;
+    }
+  },
+
+  async fetchSavedFromServer(): Promise<SavedQuestionRecord[] | null> {
+    try {
+      const res = await fetch('/api/saved');
+      if (!res.ok) return null;
+      const data = (await res.json()) as { items?: SavedQuestionRecord[] };
+      return Array.isArray(data.items) ? data.items : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async saveToServer(record: {
+    slug?: string;
+    question: string;
+    category?: string;
+    isCustomPending?: boolean;
+    personalNote?: string;
+  }): Promise<SavedQuestionRecord[] | null> {
+    try {
+      const res = await fetch('/api/saved', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { items?: SavedQuestionRecord[] };
+      return Array.isArray(data.items) ? data.items : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async updateNoteOnServer(
+    id: string,
+    personalNote: string
+  ): Promise<SavedQuestionRecord[] | null> {
+    try {
+      const res = await fetch(`/api/saved/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ personalNote }),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { items?: SavedQuestionRecord[] };
+      return Array.isArray(data.items) ? data.items : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async removeFromServer(id: string): Promise<SavedQuestionRecord[] | null> {
+    try {
+      const res = await fetch(`/api/saved/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { items?: SavedQuestionRecord[] };
+      return Array.isArray(data.items) ? data.items : null;
+    } catch {
+      return null;
+    }
+  },
 };

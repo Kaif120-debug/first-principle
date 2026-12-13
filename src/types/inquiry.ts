@@ -171,6 +171,37 @@ export interface QuestionInterpretation {
   explanation: string;
 }
 
+export interface ConnectorStatusSummary {
+  name: string;
+  status: 'ok' | 'empty' | 'rate_limited' | 'unavailable' | 'skipped';
+  resultCount: number;
+  durationMs: number;
+  message?: string;
+}
+
+export interface LiveResearchMetadata {
+  isLiveResearch: true;
+  generatedAt: string;
+  modelUsed: string;
+  durationMs: number;
+  connectorStatuses: ConnectorStatusSummary[];
+  retrievedRecordCount: number;
+  verifiedCitationCount: number;
+  unverifiedCitationCount: number;
+}
+
+export interface EngineHealthStatus {
+  ok: boolean;
+  geminiConfigured: boolean;
+  databaseReady: boolean;
+  connectors: {
+    name: string;
+    configured: boolean;
+    authMode: 'api_key' | 'public_api' | 'optional_key';
+    note: string;
+  }[];
+}
+
 export interface InquiryAnswer {
   id: string;
   slug: string;
@@ -193,6 +224,7 @@ export interface InquiryAnswer {
   };
   sources: SourceReference[];
   relatedSlugs: string[];
+  researchMeta?: LiveResearchMetadata;
 }
 
 export interface SavedQuestionRecord {

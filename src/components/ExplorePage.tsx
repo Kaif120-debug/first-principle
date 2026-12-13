@@ -5,6 +5,7 @@ import { ExploreCategory, InquiryAnswer } from '../types/inquiry';
 
 interface ExplorePageProps {
   savedSlugs: Set<string>;
+  researchedInquiries?: InquiryAnswer[];
   onSelectInquiry: (slug: string) => void;
   onToggleSave: (inquiry: InquiryAnswer) => void;
 }
@@ -20,6 +21,7 @@ const CATEGORIES: ExploreCategory[] = [
 
 export function ExplorePage({
   savedSlugs,
+  researchedInquiries = [],
   onSelectInquiry,
   onToggleSave,
 }: ExplorePageProps) {
@@ -27,9 +29,17 @@ export function ExplorePage({
     useState<ExploreCategory>('All');
   const [filterText, setFilterText] = useState('');
 
+  const allInquiries = useMemo(() => {
+    const liveSlugs = new Set(researchedInquiries.map((item) => item.slug));
+    return [
+      ...researchedInquiries,
+      ...CURATED_INQUIRIES.filter((item) => !liveSlugs.has(item.slug)),
+    ];
+  }, [researchedInquiries]);
+
   const filtered = useMemo(() => {
     const clean = filterText.trim().toLowerCase();
-    return CURATED_INQUIRIES.filter((item) => {
+    return allInquiries.filter((item) => {
       const categoryMatch =
         selectedCategory === 'All' || item.category === selectedCategory;
       if (!categoryMatch) return false;
@@ -42,13 +52,13 @@ export function ExplorePage({
         )
       );
     });
-  }, [selectedCategory, filterText]);
+  }, [allInquiries, selectedCategory, filterText]);
 
   return (
     <main className="max-w-6xl mx-auto px-5 sm:px-8 py-12 sm:py-16">
       <div className="max-w-2xl mb-10">
         <p className="text-xs uppercase tracking-widest text-stone-500 font-medium mb-2">
-          Curated Archive
+          Knowledge Archive
         </p>
         <h1 className="font-serif text-4xl sm:text-5xl font-semibold text-stone-900">
           Explore Questions by Discipline
@@ -133,7 +143,10 @@ export function ExplorePage({
               >
                 <div className="lg:col-span-3 space-y-1.5">
                   <p className="font-mono text-xs text-stone-500 tabular-nums">
-                    {item.accessionCode}
+                    {item.accessionCode} ·{' '}
+                    <span className="font-sans">
+                      {item.researchMeta ? 'Live Research' : 'Curated Monograph'}
+                    </span>
                   </p>
                   <p className="text-xs font-medium text-stone-700">
                     {item.category}

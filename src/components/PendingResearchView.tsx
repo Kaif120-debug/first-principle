@@ -6,6 +6,8 @@ import { AppRoute } from './Navbar';
 interface PendingResearchViewProps {
   plan: PendingInvestigationPlan;
   isSaved: boolean;
+  engineConnected?: boolean;
+  onRunLiveResearch?: (query: string) => void;
   onSaveCustomQuestion: (question: string) => void;
   onSelectInquiry: (slug: string) => void;
   onNavigate: (route: AppRoute) => void;
@@ -14,6 +16,8 @@ interface PendingResearchViewProps {
 export function PendingResearchView({
   plan,
   isSaved,
+  engineConnected = false,
+  onRunLiveResearch,
   onSaveCustomQuestion,
   onSelectInquiry,
   onNavigate,
@@ -73,17 +77,42 @@ export function PendingResearchView({
         </h1>
       </header>
 
-      {/* Honest Archival Status Notice */}
-      <section className="mt-8 bg-[#F3EFE7] border border-stone-200 rounded-lg p-6 sm:p-7 space-y-3">
+      {/* Honest Engine Status Notice */}
+      <section className="mt-8 bg-[#F3EFE7] border border-stone-200 rounded-lg p-6 sm:p-7 space-y-4">
         <div className="flex items-start gap-3">
           <Info className="w-5 h-5 text-[#1B365D] shrink-0 mt-0.5" aria-hidden="true" />
           <div className="space-y-2">
-            <h2 className="font-serif text-2xl font-semibold text-stone-900">
-              Live research synthesis is not yet connected
-            </h2>
-            <p className="text-sm sm:text-base text-stone-700 leading-relaxed">
-              FIRST PRINCIPLES never invents citations, fabricated studies, or premature certainty. Because this question is not yet part of our curated monograph archive and live LLM + source-verification backends are intentionally disconnected in this initial frontend release, our classifier evaluated all {plan.evaluatedDisciplineCount} core disciplines and selected only the {plan.candidateFields.length} fields that genuinely contribute below.
-            </p>
+            {engineConnected ? (
+              <>
+                <h2 className="font-serif text-2xl font-semibold text-stone-900">
+                  Live multi-source research engine is ready
+                </h2>
+                <p className="text-sm sm:text-base text-stone-700 leading-relaxed">
+                  Our classifier evaluated all {plan.evaluatedDisciplineCount} core disciplines and identified the {plan.candidateFields.length} fields that genuinely contribute below. Launch live synthesis to retrieve sources from academic indexes, philosophical encyclopedias, historical archives, and verified web search.
+                </p>
+                {onRunLiveResearch && (
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={() => onRunLiveResearch(plan.query)}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-[#1B365D] text-[#FBF9F5] hover:bg-[#142847] rounded-md transition-colors cursor-pointer"
+                    >
+                      <span>Run Live Research Now</span>
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <h2 className="font-serif text-2xl font-semibold text-stone-900">
+                  Live research synthesis is not yet connected
+                </h2>
+                <p className="text-sm sm:text-base text-stone-700 leading-relaxed">
+                  FIRST PRINCIPLES never invents citations, fabricated studies, or premature certainty. Configure GEMINI_API_KEY in server secrets to run live multi-source research. In the meantime, our classifier evaluated all {plan.evaluatedDisciplineCount} core disciplines and selected only the {plan.candidateFields.length} fields that genuinely contribute below.
+                </p>
+              </>
+            )}
           </div>
         </div>
       </section>

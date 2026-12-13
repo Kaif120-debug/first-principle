@@ -6,11 +6,23 @@ import {
   Check,
   ExternalLink,
   Link2,
+  RefreshCw,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { CURATED_INQUIRIES } from '../data/inquiries';
 import { EvidenceTier, InquiryAnswer, SourceType } from '../types/inquiry';
 import { AppRoute } from './Navbar';
+
+function getSafeHttpUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+      ? rawUrl
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 interface AnswerPageProps {
   inquiry: InquiryAnswer;
@@ -18,6 +30,9 @@ interface AnswerPageProps {
   onToggleSave: (inquiry: InquiryAnswer) => void;
   onSelectInquiry: (slug: string) => void;
   onNavigate: (route: AppRoute) => void;
+  canRunLiveResearch?: boolean;
+  onRefreshLiveResearch?: (question: string) => void;
+  isRefreshing?: boolean;
 }
 
 const EVIDENCE_SECTIONS: {
@@ -67,6 +82,9 @@ export function AnswerPage({
   onToggleSave,
   onSelectInquiry,
   onNavigate,
+  canRunLiveResearch = false,
+  onRefreshLiveResearch,
+  isRefreshing = false,
 }: AnswerPageProps) {
   const [selectedField, setSelectedField] = useState<string>('all');
   const [copied, setCopied] = useState(false);
@@ -145,7 +163,24 @@ export function AnswerPage({
             <span>Back to Archive</span>
           </button>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {canRunLiveResearch && onRefreshLiveResearch && (
+              <button
+                type="button"
+                disabled={isRefreshing}
+                onClick={() => onRefreshLiveResearch(inquiry.question)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-stone-300 text-stone-700 hover:border-[#1B365D] hover:text-[#1B365D] disabled:opacity-50 rounded-md transition-colors cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {inquiry.researchMeta ? 'Re-run Live Research' : 'Run Live Research'}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleCopyLink}
@@ -192,6 +227,8 @@ export function AnswerPage({
         <header className="pt-8 pb-10 border-b border-stone-200 max-w-4xl">
           <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 font-medium mb-4 tabular-nums">
             <span className="font-mono text-stone-600">{inquiry.accessionCode}</span>
+            <span aria-hidden="true">·</span>
+            <span>{inquiry.researchMeta ? 'Live Research' : 'Curated Monograph'}</span>
             <span aria-hidden="true">·</span>
             <span>{inquiry.category}</span>
             <span aria-hidden="true">·</span>
@@ -489,47 +526,134 @@ export function AnswerPage({
                 Every reference below identifies the real author, work, relevant section or journal citation, and canonical public catalog or publisher link.
               </p>
 
-              <div className="grid grid-cols-1 gap-4">
-                {inquiry.sources.map((src, index) => (
-                  <div
-                    key={src.id}
-                    className="bg-white border border-stone-200 rounded-lg p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
-                  >
-                    <div className="space-y-1.5 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
-                        <span className="font-mono tabular-nums text-stone-400">
-                          [{index + 1}]
-                        </span>
-                        <span>{SOURCE_TYPE_LABELS[src.type]}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">{src.year}</span>
-                      </div>
-
-                      <h3 className="font-serif text-xl font-semibold text-stone-900">
-                        {src.title}
-                      </h3>
-
-                      <p className="text-sm font-medium text-stone-700">
-                        {src.authorOrOrigin}
-                      </p>
-
-                      <p className="text-xs text-stone-600 leading-relaxed">
-                        Relevant section: {src.passageOrSection}
-                      </p>
-                    </div>
-
-                    <a
-                      href={src.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#1B365D] bg-[#FBF9F5] border border-stone-300 hover:border-[#1B365D] rounded-md transition-colors whitespace-nowrap shrink-0 self-start"
-                    >
-                      <span>View Reference</span>
-                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                    </a>
+              {inquiry.researchMeta && (
+                <div className="bg-[#F7F4EE] border border-stone-200 rounded-lg p-5 mb-6 space-y-4">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-200/80 pb-3">
+                    <p className="text-xs uppercase tracking-widest text-[#1B365D] font-semibold">
+                      Source Retrieval &amp; Verification Record
+                    </p>
+                    <p className="text-xs text-stone-500 tabular-nums">
+                      {inquiry.researchMeta.retrievedRecordCount} retrieved ·{' '}
+                      {inquiry.researchMeta.verifiedCitationCount} verified live ·{' '}
+                      {(inquiry.researchMeta.durationMs / 1000).toFixed(1)}s
+                    </p>
                   </div>
-                ))}
-              </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-xs">
+                    {inquiry.researchMeta.connectorStatuses.map((conn) => {
+                      const statusLabel =
+                        conn.status === 'ok'
+                          ? `${conn.resultCount} retrieved`
+                          : conn.status === 'rate_limited'
+                          ? 'Rate-limited (optional key)'
+                          : conn.status === 'empty'
+                          ? '0 matching records'
+                          : conn.status === 'skipped'
+                          ? 'Omitted for discipline scope'
+                          : 'Unavailable';
+                      return (
+                        <div
+                          key={conn.name}
+                          className="flex items-baseline justify-between gap-3 py-1 border-b border-stone-200/60"
+                          title={conn.message}
+                        >
+                          <span className="font-medium text-stone-800">
+                            {conn.name}
+                          </span>
+                          <span
+                            className={`tabular-nums ${
+                              conn.status === 'ok'
+                                ? 'text-[#1B365D] font-medium'
+                                : 'text-stone-500'
+                            }`}
+                          >
+                            {statusLabel}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {inquiry.sources.length === 0 ? (
+                <div className="bg-white border border-stone-200 rounded-lg p-5 text-sm text-stone-600 leading-relaxed">
+                  No direct external records met citation thresholds across the queried databases for this question. In accordance with editorial standards, no synthetic citations were added.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4">
+                  {inquiry.sources.map((src, index) => {
+                    const safeHref = getSafeHttpUrl(src.url);
+                    return (
+                      <div
+                        key={src.id}
+                        className="bg-white border border-stone-200 rounded-lg p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
+                      >
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
+                            <span className="font-mono tabular-nums text-stone-400">
+                              [{index + 1}]
+                            </span>
+                            <span>{SOURCE_TYPE_LABELS[src.type]}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="tabular-nums">{src.year}</span>
+                            {inquiry.researchMeta && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span
+                                  className={
+                                    src.verificationStatus === 'curated_reference'
+                                      ? 'text-[#1B365D] font-medium'
+                                      : 'text-stone-500'
+                                  }
+                                >
+                                  {src.verificationStatus === 'curated_reference'
+                                    ? 'Verified Live Source'
+                                    : 'Link Verification Pending'}
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          <h3 className="font-serif text-xl font-semibold text-stone-900">
+                            {src.title}
+                          </h3>
+
+                          <p className="text-sm font-medium text-stone-700">
+                            {src.authorOrOrigin}
+                          </p>
+
+                          <p className="text-xs text-stone-600 leading-relaxed">
+                            Relevant section: {src.passageOrSection}
+                          </p>
+
+                          {src.note && (
+                            <p className="text-[11px] text-stone-500 leading-relaxed">
+                              {src.note}
+                            </p>
+                          )}
+                        </div>
+
+                        {safeHref ? (
+                          <a
+                            href={safeHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#1B365D] bg-[#FBF9F5] border border-stone-300 hover:border-[#1B365D] rounded-md transition-colors whitespace-nowrap shrink-0 self-start"
+                          >
+                            <span>View Reference</span>
+                            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                          </a>
+                        ) : (
+                          <span className="text-xs text-stone-400 shrink-0 self-start">
+                            Invalid reference link
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
 
             {/* Related Monographs */}

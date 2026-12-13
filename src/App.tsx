@@ -6,6 +6,7 @@ import { Footer } from './components/Footer';
 import { HomePage } from './components/HomePage';
 import { AppRoute, Navbar } from './components/Navbar';
 import { PendingResearchView } from './components/PendingResearchView';
+import { ResearchProgressView } from './components/ResearchProgressView';
 import { SavedPage } from './components/SavedPage';
 import { CURATED_INQUIRIES } from './data/inquiries';
 import {
@@ -13,6 +14,7 @@ import {
   savedQuestionsRepository,
 } from './services/researchEngine';
 import {
+  EngineHealthStatus,
   InquiryAnswer,
   PendingInvestigationPlan,
   SavedQuestionRecord,
@@ -32,7 +34,7 @@ function parseHashRoute(): RouteState {
   if (hash === '/saved') return { route: 'saved' };
   if (hash.startsWith('/answer/')) {
     const slug = decodeURIComponent(hash.slice('/answer/'.length));
-    if (ResearchService.getInquiryBySlug(slug)) {
+    if (slug) {
       return { route: 'answer', slug };
     }
     return { route: 'explore' };
@@ -52,7 +54,57 @@ export default function App() {
   const [savedItems, setSavedItems] = useState<SavedQuestionRecord[]>(() =>
     savedQuestionsRepository.listSaved()
   );
+  const [researchedInquiries, setResearchedInquiries] = useState<InquiryAnswer[]>(
+    []
+  );
+  const [engineHealth, setEngineHealth] = useState<EngineHealthStatus | null>(
+    null
+  );
+  const [liveResearchState, setLiveResearchState] = useState<{
+    active: boolean;
+    question: string;
+    error: string | null;
+  }>({ active: false, question: '', error: null });
+
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const [health, researched, saved] = await Promise.all([
+        ResearchService.fetchEngineHealth(),
+        ResearchService.fetchResearchedInquiries(),
+        ResearchService.fetchSavedFromServer(),
+      ]);
+      if (cancelled) return;
+      if (health) setEngineHealth(health);
+      if (researched.length > 0) setResearchedInquiries(researched);
+      if (saved) setSavedItems(saved);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (routeState.route !== 'answer' || !routeState.slug) return;
+    const slug = routeState.slug;
+    const existsLocally =
+      researchedInquiries.some((i) => i.slug === slug) ||
+      Boolean(ResearchService.getInquiryBySlug(slug));
+    if (existsLocally) return;
+
+    let cancelled = false;
+    void ResearchService.fetchResearchedBySlug(slug).then((found) => {
+      if (cancelled || !found) return;
+      setResearchedInquiries((prev) =>
+        prev.some((p) => p.slug === found.slug) ? prev : [found, ...prev]
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [routeState.route, routeState.slug, researchedInquiries]);
 
   const navigateTo = useCallback((next: RouteState) => {
     let targetHash = '#/';
@@ -74,6 +126,7 @@ export default function App() {
 
   useEffect(() => {
     const handleHashChange = () => {
+      setLiveResearchState({ active: false, question: '', error: null });
       setRouteState(parseHashRoute());
       window.scrollTo({ top: 0, behavior: 'auto' });
     };
@@ -81,9 +134,21 @@ export default function App() {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
+  const findInquiryBySlug = useCallback(
+    (slug: string): InquiryAnswer | undefined => {
+      return (
+        researchedInquiries.find((item) => item.slug === slug) ??
+        ResearchService.getInquiryBySlug(slug)
+      );
+    },
+    [researchedInquiries]
+  );
+
   useEffect(() => {
-    if (routeState.route === 'answer' && routeState.slug) {
-      const inq = ResearchService.getInquiryBySlug(routeState.slug);
+    if (liveResearchState.active) {
+      document.title = `Investigating: ${liveResearchState.question} — FIRST PRINCIPLES`;
+    } else if (routeState.route === 'answer' && routeState.slug) {
+      const inq = findInquiryBySlug(routeState.slug);
       document.title = inq
         ? `${inq.question} — FIRST PRINCIPLES`
         : 'FIRST PRINCIPLES';
@@ -96,13 +161,15 @@ export default function App() {
     } else {
       document.title = 'FIRST PRINCIPLES — Understand Before You Believe';
     }
-  }, [routeState]);
+  }, [routeState, liveResearchState, findInquiryBySlug]);
 
   const handleNavRoute = (route: AppRoute) => {
+    setLiveResearchState({ active: false, question: '', error: null });
     navigateTo({ route });
   };
 
   const handleFocusSearch = () => {
+    setLiveResearchState({ active: false, question: '', error: null });
     if (routeState.route !== 'home') {
       navigateTo({ route: 'home' });
       setTimeout(() => searchInputRef.current?.focus(), 60);
@@ -113,31 +180,85 @@ export default function App() {
   };
 
   const handleSelectInquiry = (slug: string) => {
+    setLiveResearchState({ active: false, question: '', error: null });
     navigateTo({ route: 'answer', slug });
   };
 
+  const executeLiveResearch = useCallback(
+    async (question: string, options: { forceRefresh?: boolean } = {}) => {
+      const clean = question.trim();
+      if (!clean) return;
+
+      if (!options.forceRefresh) {
+        const cachedLive = researchedInquiries.find(
+          (item) => item.question.trim().toLowerCase() === clean.toLowerCase()
+        );
+        if (cachedLive) {
+          setLiveResearchState({ active: false, question: '', error: null });
+          navigateTo({ route: 'answer', slug: cachedLive.slug });
+          return;
+        }
+      }
+
+      setLiveResearchState({ active: true, question: clean, error: null });
+      window.scrollTo({ top: 0, behavior: 'auto' });
+
+      try {
+        const result = await ResearchService.runLiveResearch(clean, options);
+        setResearchedInquiries((prev) => [
+          result,
+          ...prev.filter((item) => item.slug !== result.slug),
+        ]);
+        setEngineHealth((prev) =>
+          prev ? { ...prev, geminiConfigured: true, ok: true } : prev
+        );
+        setLiveResearchState({ active: false, question: '', error: null });
+        navigateTo({ route: 'answer', slug: result.slug });
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Unable to complete live multi-source research.';
+        setLiveResearchState({
+          active: true,
+          question: clean,
+          error: message,
+        });
+      }
+    },
+    [researchedInquiries, navigateTo]
+  );
+
   const handleSubmitQuery = (query: string) => {
-    const match = ResearchService.findBestCuratedMatch(query);
-    if (match) {
-      navigateTo({ route: 'answer', slug: match.slug });
+    const clean = query.trim();
+    if (!clean) return;
+
+    if (engineHealth && !engineHealth.geminiConfigured) {
+      navigateTo({ route: 'pending', pendingQuery: clean });
       return;
     }
-    navigateTo({ route: 'pending', pendingQuery: query });
+
+    void executeLiveResearch(clean);
   };
 
   const handleToggleSaveCurated = (inquiry: InquiryAnswer) => {
     const existing = savedItems.find((item) => item.slug === inquiry.slug);
     if (existing) {
       setSavedItems(savedQuestionsRepository.removeItem(existing.id));
+      void ResearchService.removeFromServer(existing.id).then((serverItems) => {
+        if (serverItems) setSavedItems(serverItems);
+      });
     } else {
-      setSavedItems(
-        savedQuestionsRepository.saveItem({
-          slug: inquiry.slug,
-          question: inquiry.question,
-          category: inquiry.category,
-          isCustomPending: false,
-        })
-      );
+      const payload = {
+        slug: inquiry.slug,
+        question: inquiry.question,
+        category: inquiry.category,
+        isCustomPending: false,
+      };
+      setSavedItems(savedQuestionsRepository.saveItem(payload));
+      void ResearchService.saveToServer(payload).then((serverItems) => {
+        if (serverItems) setSavedItems(serverItems);
+      });
     }
   };
 
@@ -148,22 +269,33 @@ export default function App() {
     );
     if (existing) {
       setSavedItems(savedQuestionsRepository.removeItem(existing.id));
+      void ResearchService.removeFromServer(existing.id).then((serverItems) => {
+        if (serverItems) setSavedItems(serverItems);
+      });
     } else {
-      setSavedItems(
-        savedQuestionsRepository.saveItem({
-          question: clean,
-          isCustomPending: true,
-        })
-      );
+      const payload = {
+        question: clean,
+        isCustomPending: true,
+      };
+      setSavedItems(savedQuestionsRepository.saveItem(payload));
+      void ResearchService.saveToServer(payload).then((serverItems) => {
+        if (serverItems) setSavedItems(serverItems);
+      });
     }
   };
 
   const handleRemoveSaved = (id: string) => {
     setSavedItems(savedQuestionsRepository.removeItem(id));
+    void ResearchService.removeFromServer(id).then((serverItems) => {
+      if (serverItems) setSavedItems(serverItems);
+    });
   };
 
   const handleUpdateSavedNote = (id: string, note: string) => {
     setSavedItems(savedQuestionsRepository.updateNote(id, note));
+    void ResearchService.updateNoteOnServer(id, note).then((serverItems) => {
+      if (serverItems) setSavedItems(serverItems);
+    });
   };
 
   const savedSlugs = new Set(
@@ -172,7 +304,7 @@ export default function App() {
 
   const activeInquiry: InquiryAnswer | undefined =
     routeState.route === 'answer' && routeState.slug
-      ? ResearchService.getInquiryBySlug(routeState.slug) ?? CURATED_INQUIRIES[0]
+      ? findInquiryBySlug(routeState.slug) ?? CURATED_INQUIRIES[0]
       : undefined;
 
   const pendingPlan: PendingInvestigationPlan | undefined =
@@ -188,6 +320,8 @@ export default function App() {
       )
     : false;
 
+  const engineConnected = Boolean(engineHealth?.geminiConfigured);
+
   return (
     <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#1C1917]">
       <Navbar
@@ -198,60 +332,89 @@ export default function App() {
       />
 
       <div className="flex-1">
-        {routeState.route === 'home' && (
-          <HomePage
-            searchInputRef={searchInputRef}
-            onSubmitQuery={handleSubmitQuery}
-            onSelectInquiry={handleSelectInquiry}
-            onNavigate={handleNavRoute}
-          />
-        )}
-
-        {routeState.route === 'answer' && activeInquiry && (
-          <AnswerPage
-            inquiry={activeInquiry}
-            isSaved={savedSlugs.has(activeInquiry.slug)}
-            onToggleSave={handleToggleSaveCurated}
-            onSelectInquiry={handleSelectInquiry}
-            onNavigate={handleNavRoute}
-          />
-        )}
-
-        {routeState.route === 'pending' && pendingPlan && (
-          <PendingResearchView
-            plan={pendingPlan}
-            isSaved={isPendingSaved}
-            onSaveCustomQuestion={handleSaveCustomQuestion}
-            onSelectInquiry={handleSelectInquiry}
-            onNavigate={handleNavRoute}
-          />
-        )}
-
-        {routeState.route === 'explore' && (
-          <ExplorePage
-            savedSlugs={savedSlugs}
-            onSelectInquiry={handleSelectInquiry}
-            onToggleSave={handleToggleSaveCurated}
-          />
-        )}
-
-        {routeState.route === 'about' && <AboutPage onNavigate={handleNavRoute} />}
-
-        {routeState.route === 'saved' && (
-          <SavedPage
-            savedItems={savedItems}
-            onOpenCurated={handleSelectInquiry}
-            onOpenCustomPending={(q) =>
-              navigateTo({ route: 'pending', pendingQuery: q })
+        {liveResearchState.active ? (
+          <ResearchProgressView
+            question={liveResearchState.question}
+            error={liveResearchState.error}
+            onRetry={() =>
+              void executeLiveResearch(liveResearchState.question, {
+                forceRefresh: true,
+              })
             }
-            onRemoveItem={handleRemoveSaved}
-            onUpdateNote={handleUpdateSavedNote}
-            onNavigate={handleNavRoute}
+            onBack={() =>
+              setLiveResearchState({ active: false, question: '', error: null })
+            }
           />
+        ) : (
+          <>
+            {routeState.route === 'home' && (
+              <HomePage
+                searchInputRef={searchInputRef}
+                onSubmitQuery={handleSubmitQuery}
+                onSelectInquiry={handleSelectInquiry}
+                onNavigate={handleNavRoute}
+              />
+            )}
+
+            {routeState.route === 'answer' && activeInquiry && (
+              <AnswerPage
+                inquiry={activeInquiry}
+                isSaved={savedSlugs.has(activeInquiry.slug)}
+                onToggleSave={handleToggleSaveCurated}
+                onSelectInquiry={handleSelectInquiry}
+                onNavigate={handleNavRoute}
+                canRunLiveResearch={engineConnected || engineHealth === null}
+                onRefreshLiveResearch={(q) =>
+                  void executeLiveResearch(q, { forceRefresh: true })
+                }
+                isRefreshing={liveResearchState.active}
+              />
+            )}
+
+            {routeState.route === 'pending' && pendingPlan && (
+              <PendingResearchView
+                plan={pendingPlan}
+                isSaved={isPendingSaved}
+                engineConnected={engineConnected}
+                onRunLiveResearch={(q) => void executeLiveResearch(q)}
+                onSaveCustomQuestion={handleSaveCustomQuestion}
+                onSelectInquiry={handleSelectInquiry}
+                onNavigate={handleNavRoute}
+              />
+            )}
+
+            {routeState.route === 'explore' && (
+              <ExplorePage
+                savedSlugs={savedSlugs}
+                researchedInquiries={researchedInquiries}
+                onSelectInquiry={handleSelectInquiry}
+                onToggleSave={handleToggleSaveCurated}
+              />
+            )}
+
+            {routeState.route === 'about' && (
+              <AboutPage onNavigate={handleNavRoute} />
+            )}
+
+            {routeState.route === 'saved' && (
+              <SavedPage
+                savedItems={savedItems}
+                onOpenCurated={handleSelectInquiry}
+                onOpenCustomPending={(q) =>
+                  engineConnected
+                    ? void executeLiveResearch(q)
+                    : navigateTo({ route: 'pending', pendingQuery: q })
+                }
+                onRemoveItem={handleRemoveSaved}
+                onUpdateNote={handleUpdateSavedNote}
+                onNavigate={handleNavRoute}
+              />
+            )}
+          </>
         )}
       </div>
 
-      <Footer onNavigate={handleNavRoute} />
+      <Footer engineConnected={engineConnected} onNavigate={handleNavRoute} />
     </div>
   );
 }
