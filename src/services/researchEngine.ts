@@ -708,7 +708,7 @@ async function parseJsonSafely<T>(res: Response): Promise<T> {
   if (!raw.trim()) {
     if (res.status === 405) {
       throw new Error(
-        'This preview URL is serving static files without the live backend server (HTTP 405). Open the Development App URL or republish the app so server API routes are active.'
+        'This URL is serving a static frontend preview without the backend server (HTTP 405). Use the AI Studio Development App URL, or publish the app to Cloud Run (via the Publish button) so live research works on any device.'
       );
     }
     throw new Error(
@@ -720,7 +720,7 @@ async function parseJsonSafely<T>(res: Response): Promise<T> {
   } catch {
     if (res.status === 405) {
       throw new Error(
-        'This preview URL is serving static files without the live backend server (HTTP 405). Open the Development App URL or republish the app so server API routes are active.'
+        'This URL is serving a static frontend preview without the backend server (HTTP 405). Use the AI Studio Development App URL, or publish the app to Cloud Run (via the Publish button) so live research works on any device.'
       );
     }
     throw new Error(
