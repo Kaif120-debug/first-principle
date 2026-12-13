@@ -1,0 +1,8 @@
+{
+  "name": "FIRST PRINCIPLES",
+  "description": "Understand before you believe. An intellectual knowledge and truth-discovery platform investigating fundamental questions across science, philosophy, history, psychology, religion, and society.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
